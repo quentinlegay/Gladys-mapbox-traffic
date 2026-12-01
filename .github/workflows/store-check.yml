@@ -1,0 +1,52 @@
+# -----------------------------------------------------------------------------
+# Store check: the store indexer's FULL admission checks, image included.
+#
+# CI (ci.yml) runs the validator with `--skip-image-check`, because a release
+# bump references an image tag that is not pushed yet. This workflow closes the
+# gap: it runs the exact same checks as the hourly indexer, registry check
+# included, against the manifest on the default branch.
+#
+# Triggers:
+#   - after every "Build and publish image" run (release or manual build);
+#   - once a day, to catch a regression on the store side (new rule, image
+#     deleted from the registry, ...) before users stop receiving updates;
+#   - a manual run (workflow_dispatch).
+#
+# A failure here means the indexer would reject the integration: it would be
+# dropped from the catalog at the next hourly indexing.
+# -----------------------------------------------------------------------------
+name: Store check
+
+on:
+  workflow_run:
+    workflows:
+      - Build and publish image
+    types:
+      - completed
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  store-check:
+    # After a build, only check when it succeeded (a failed build pushed no image).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    name: Validate against the store rules
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Always the default branch: that is what the indexer reads.
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Validate the manifest against the store rules (image included)
+        run: npx --yes github:GladysAssistant/integration-store
